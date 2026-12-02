@@ -14,3 +14,6 @@ certs/
 .idea/
 build/
 *.iml
+
+# Local database (contains accounts and applications)
+data/

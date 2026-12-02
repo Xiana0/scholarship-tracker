@@ -31,23 +31,33 @@ function scanApplication(a, now) {
     }
     if (hasGaps(a) && !a.flags.missingQueued && a.deadline - cfg.MISSING_ITEM_LEAD_MS <= now) {
       a.flags.missingQueued = true;
+      store.saveApp(a);
       enqueue(a, 'missing_items');
     }
     if (!a.flags.deadlineQueued && a.deadline - cfg.DEADLINE_ALERT_LEAD_MS <= now) {
       a.flags.deadlineQueued = true;
+      store.saveApp(a);
       enqueue(a, 'deadline_alert');
     }
   }
   if (a.status === 'ready_for_review') assignReviewer(a);
 }
 
-// Review assignment: the reviewer with the fewest active reviews gets the application.
+const warnedNoReviewer = new Set();
+
+// Review assignment: the reviewer account with the fewest active reviews gets the application.
+// If no reviewer account exists yet, the application simply waits in ready_for_review and is retried on the next run.
 function assignReviewer(a) {
-  const load = (name) => store.allApps().filter((x) => x.reviewer === name && x.status === 'under_review').length;
-  const reviewer = [...cfg.REVIEWERS].sort((x, y) => load(x) - load(y))[0];
-  a.reviewer = reviewer;
-  log('review_assigned', { correlationId: a.correlationId, applicationId: a.id, reviewer });
-  store.setStatus(a, 'under_review', 'scheduler');
+  const reviewers = store.usersByRole('reviewer');
+  if (reviewers.length === 0) {
+    if (!warnedNoReviewer.has(a.id)) { warnedNoReviewer.add(a.id); log('no_reviewer_available', { correlationId: a.correlationId, applicationId: a.id }); } // log once, not every run
+    return;
+  }
+  const best = reviewers.map((u) => ({ u, load: store.reviewerLoad(u.id) })).sort((x, y) => x.load - y.load)[0].u;
+  a.reviewerId = best.id;
+  a.reviewer = best.displayName;
+  log('review_assigned', { correlationId: a.correlationId, applicationId: a.id, reviewerId: best.id });
+  store.setStatus(a, 'under_review', 'scheduler'); // saves the reviewer too
   enqueue(a, 'status_update');
 }
 
@@ -75,15 +85,20 @@ function processNotice(n, now) {
       log('delivery_failed_will_retry', { ...base, attempt: n.attempts, errorKind: err.kind, error: err.message, retryAt: new Date(n.nextAttemptAt).toISOString() });
     }
   }
+  store.saveNotice(n); // keep the retry state in the database, so a restart does not lose it
 }
 
 let timer = null;
 let lastTickAt = null;
 
 function tick(now = Date.now()) {
-  store.allApps().forEach((a) => scanApplication(a, now));
-  store.allNotices().forEach((n) => processNotice(n, now));
-  lastTickAt = Date.now(); // used by /health to notice a stuck scheduler
+  try {
+    store.activeApps().forEach((a) => scanApplication(a, now));   // only applications that can still need automation
+    store.dueNotices().forEach((n) => processNotice(n, now));      // only notices still waiting to be delivered
+    lastTickAt = Date.now(); // used by /health to notice a stuck scheduler
+  } catch (err) {
+    log('scheduler_error', { error: err.message }); // one bad run must not stop the timer; /health turns degraded
+  }
 }
 function start() { timer = setInterval(() => tick(), cfg.TICK_MS); return timer; }
 function status() { return { running: timer !== null, lastTickAt }; }

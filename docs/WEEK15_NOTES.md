@@ -1,4 +1,6 @@
 # Week 15 - Integration Testing and Hardening (IA6)
+
+> **Update:** after this week the project gained real login and a SQLite database (see `docs/LOGIN_AND_DATABASE.md`). Statements below about the `x-role` header and in-memory storage describe the project as it was at this point; they are kept as the record of that week.
 **Project 9 - Scholarship Requirement Tracker**
 
 Fill the **Your result** column from your own runs. Keep failures in the record; do not delete them.

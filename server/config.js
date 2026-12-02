@@ -27,14 +27,22 @@ module.exports = {
   BACKOFF_MS: [num('BACKOFF_1_MS', 30 * 1000), num('BACKOFF_2_MS', 2 * 60 * 1000)],
   DEMO_MODE: process.env.DEMO_MODE === 'true',
 
+  // ---- Database (SQLite file, created on first start). Use ':memory:' for throwaway test runs. ----
+  DB_FILE: process.env.DB_FILE || path.join(__dirname, '..', 'data', 'scholarship.db'),
+
+  // ---- Login ----
+  AUTH_SECRET: process.env.AUTH_SECRET || '',                    // signs session tokens (secret, 32+ characters)
+  TOKEN_TTL_MS: num('TOKEN_TTL_MS', 60 * 60 * 1000),            // a session lasts 1 hour
+  MAX_LOGIN_FAILURES: num('MAX_LOGIN_FAILURES', 5),             // wrong passwords before a temporary lock
+  LOCKOUT_MS: num('LOCKOUT_MS', 60 * 1000),                     // lock length
+
   // Fictional scholarships and the documents each one requires (controlled data only).
   SCHOLARSHIPS: {
     'Academic Excellence Grant': ['Transcript of records', 'Recommendation letter', 'Personal statement'],
     'Community Service Scholarship': ['Barangay certificate', 'Service hours log', 'Personal statement'],
     'Financial Assistance Grant': ['Income statement (sample)', 'Enrollment certificate'],
   },
-  // Fictional reviewers. The scheduler assigns the least-loaded one.
-  REVIEWERS: ['Reviewer A', 'Reviewer B'],
+  // Reviewers are now real user accounts (role = reviewer). The scheduler assigns the least-loaded one.
 
   // ---- Secure channel to the notification receiver (all optional) ----
   SECURE_RECEIVER_URL: process.env.SECURE_RECEIVER_URL || '', // e.g. https://localhost:3443/messages

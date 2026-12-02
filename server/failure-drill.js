@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 process.env.LOG_FILE = path.join(__dirname, '..', 'evidence', 'failure-drill.log');
+process.env.DB_FILE = ':memory:'; // throwaway database
 fs.writeFileSync(process.env.LOG_FILE, '');
 const { genCert } = require('../scripts/gen-cert');
 let certs;

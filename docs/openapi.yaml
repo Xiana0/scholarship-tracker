@@ -4,17 +4,18 @@ info:
   version: 1.0.0
   description: >
     Test API for the PFEBSIT 002 Project 9 prototype. Fictional data only.
-    The x-role header is a demo role selector, NOT real authentication.
+    Sign in with POST /login to get a session token, then send it as "Authorization: Bearer <token>".
+    Tokens are signed, expire after one hour, and stop working after POST /logout. The role comes from the
+    user's account in the database, never from anything the client sends. Data is stored in SQLite.
 servers:
   - url: https://localhost:3000
     description: Local test server (self-signed certificate)
 components:
   securitySchemes:
-    demoRole:
-      type: apiKey
-      in: header
-      name: x-role
-      description: One of student, staff, reviewer. Demo only.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Session token from POST /login (signed, expires after one hour).
   schemas:
     Error:
       type: object
@@ -22,7 +23,7 @@ components:
         error:
           type: object
           properties:
-            code: { type: string, enum: [INVALID_JSON, AUTH_REQUIRED, FORBIDDEN, NOT_FOUND, INVALID_STATE, VALIDATION, SERVER_ERROR] }
+            code: { type: string, enum: [INVALID_JSON, PAYLOAD_TOO_LARGE, AUTH_REQUIRED, BAD_CREDENTIALS, TOO_MANY_ATTEMPTS, FORBIDDEN, NOT_FOUND, INVALID_STATE, VALIDATION, SERVER_ERROR] }
             message: { type: string }
     Requirement:
       type: object
@@ -60,13 +61,13 @@ components:
         lastError: { type: string, nullable: true }
   responses:
     Unauthenticated:
-      description: Missing or unknown role
+      description: Not signed in, or the session token is invalid, expired or signed out (AUTH_REQUIRED)
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     Forbidden:
-      description: Role not allowed for this action
+      description: This role is not allowed to do this action
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     NotFound:
-      description: Application or notice not found
+      description: Not found. Also returned for an application that exists but belongs to someone else (students) or is not assigned to you (reviewers), so existence is not revealed.
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     Conflict:
       description: Action not allowed in the current state (INVALID_STATE)
@@ -75,11 +76,50 @@ components:
       description: Validation failed (VALIDATION) or body is not valid JSON (400 INVALID_JSON)
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 security:
-  - demoRole: []
+  - bearerAuth: []
 paths:
+  /login:
+    post:
+      summary: Sign in. Returns a session token. The same answer is given for an unknown user and a wrong password.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, maxLength: 64, example: student1 }
+                password: { type: string, maxLength: 128, format: password }
+      responses:
+        '200':
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  expiresAt: { type: integer, description: Unix time in milliseconds }
+                  user:
+                    type: object
+                    properties:
+                      username: { type: string }
+                      displayName: { type: string }
+                      role: { type: string, enum: [student, staff, reviewer] }
+        '401': { description: Wrong username or password (BAD_CREDENTIALS), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { description: Too many wrong passwords for this username; try again later (TOO_MANY_ATTEMPTS), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /logout:
+    post:
+      summary: Sign out. Every token issued so far for this account stops working.
+      responses:
+        '200': { description: Signed out }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
   /health:
     get:
-      summary: Health check (no role needed, no personal data)
+      summary: Health check (no sign-in needed, no personal data)
       security: []
       responses:
         '200':
@@ -92,6 +132,7 @@ paths:
                   status: { type: string, enum: [ok, degraded] }
                   env: { type: string }
                   uptimeSeconds: { type: integer }
+                  database: { type: string, enum: [ok, unreachable] }
                   scheduler:
                     type: object
                     properties:
@@ -102,10 +143,10 @@ paths:
                     properties:
                       waiting: { type: integer }
                       manualHandling: { type: integer }
-        '503': { description: Degraded - scheduler running but has not completed a run recently }
+        '503': { description: Degraded - the scheduler has not completed a run recently, or the database cannot be reached }
   /applications:
     get:
-      summary: List applications (reviewers see only under_review and decided)
+      summary: List applications. Students see their own, reviewers the ones assigned to them (under_review and decided), staff all.
       responses:
         '200':
           description: List
@@ -119,9 +160,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [studentName, scholarship, deadline]
+              required: [scholarship, deadline]
               properties:
-                studentName: { type: string, minLength: 1, maxLength: 80, example: Ana Sample }
+                studentName: { type: string, minLength: 1, maxLength: 80, example: Walk-in Student, description: Staff only (required for staff). Students always apply under their own account name; any value sent is ignored. }
                 scholarship: { type: string, enum: [Academic Excellence Grant, Community Service Scholarship, Financial Assistance Grant] }
                 deadline: { type: string, format: date-time, description: Must be in the future }
                 failMode: { type: string, enum: [none, transient, permanent], description: Demo only; ignored unless DEMO_MODE=true }
@@ -132,10 +173,11 @@ paths:
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { description: Request body larger than 16 KB (PAYLOAD_TOO_LARGE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
   /applications/{id}/documents:
     post:
-      summary: Submit or resubmit a required document (student)
+      summary: Submit or resubmit a required document (the student who owns the application)
       parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
       requestBody:
         required: true
@@ -173,7 +215,7 @@ paths:
         '422': { $ref: '#/components/responses/Invalid' }
   /applications/{id}/decide:
     post:
-      summary: Record the decision (reviewer, only while under_review)
+      summary: Record the decision (the reviewer assigned to it, only while under_review)
       parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
       requestBody:
         required: true

@@ -1,4 +1,6 @@
 # Week 18 - Final Demonstration, Defense and Viva (E3)
+
+> **Update:** after this week the project gained real login and a SQLite database (see `docs/LOGIN_AND_DATABASE.md`). Statements below about the `x-role` header and in-memory storage describe the project as it was at this point; they are kept as the record of that week.
 **Project 9 - Scholarship Requirement Tracker**
 
 ## 1. Evidence map (course outcome -> artifact)
@@ -35,7 +37,7 @@ Know the answer in your own words and the file to open.
 | What does the receiver get and why only that? | `secure/sender.js` `minimize` | data minimization: only `noticeKind` and `applicationId` |
 | Why AES-GCM and what is the header (AAD) for? | `secure/crypto.js` | encryption + tamper detection; header changes break the tag |
 | How do you stop replay and old messages? | `secure/receiver.js` | message-id cache and 60-second timestamp window |
-| What is your biggest security weakness? | `server.js` `roleOf` | roles are a header, not authentication; say how you would fix it (login, signed expiring tokens, server-side user store) |
+| What is your biggest security weakness? | `server/auth.js`, `docs/LOGIN_AND_DATABASE.md` | (After the login update.) Login, hashed passwords, expiring signed tokens and ownership checks are in. Remaining: no password reset, the lock-out counter is in memory, CORS is open for local testing, token is kept only in browser memory. Say how you would fix each |
 | Why 401 vs 403 vs 409 vs 422? | `server.js` | not identified / not allowed / wrong state / bad data |
 | How do you know the system works after a change? | `api-test.js`, `secure-test.js`, `flutter test`, smoke test | repeatable regression set |
 | Is it production ready? | Week 16 section 11 | No. Name the five blockers |
