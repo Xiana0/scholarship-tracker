@@ -1,0 +1,16 @@
+# Ignore local secrets and environment files (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+
+# Ignore generated local test certs/keys
+node_modules/
+certs/
+*.pem
+*.key
+
+# Ignore Flutter build/tooling/IDE artifacts
+.dart_tool/
+.idea/
+build/
+*.iml
