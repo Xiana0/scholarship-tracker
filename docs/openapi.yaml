@@ -1,0 +1,214 @@
+openapi: 3.0.3
+info:
+  title: Scholarship Requirement Tracker API
+  version: 1.0.0
+  description: >
+    Test API for the PFEBSIT 002 Project 9 prototype. Fictional data only.
+    The x-role header is a demo role selector, NOT real authentication.
+servers:
+  - url: https://localhost:3000
+    description: Local test server (self-signed certificate)
+components:
+  securitySchemes:
+    demoRole:
+      type: apiKey
+      in: header
+      name: x-role
+      description: One of student, staff, reviewer. Demo only.
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, enum: [INVALID_JSON, AUTH_REQUIRED, FORBIDDEN, NOT_FOUND, INVALID_STATE, VALIDATION, SERVER_ERROR] }
+            message: { type: string }
+    Requirement:
+      type: object
+      properties:
+        name: { type: string }
+        status: { type: string, enum: [missing, submitted, accepted, rejected] }
+        note: { type: string, nullable: true, description: Correction note from staff }
+    Application:
+      type: object
+      properties:
+        id: { type: integer }
+        correlationId: { type: string, format: uuid }
+        studentName: { type: string, maxLength: 80 }
+        scholarship: { type: string }
+        deadline: { type: integer, description: Unix time in milliseconds }
+        status: { type: string, enum: [open, submitted, needs_correction, ready_for_review, under_review, decided, closed_incomplete] }
+        requirements: { type: array, items: { $ref: '#/components/schemas/Requirement' } }
+        reviewer: { type: string, nullable: true, description: Hidden from students }
+        decision:
+          type: object
+          nullable: true
+          description: Students only see result, and only after status is decided
+          properties:
+            result: { type: string, enum: [approved, declined] }
+            note: { type: string }
+    Notice:
+      type: object
+      properties:
+        id: { type: integer }
+        applicationId: { type: integer }
+        correlationId: { type: string }
+        kind: { type: string, enum: [missing_items, deadline_alert, status_update] }
+        status: { type: string, enum: [pending, retrying, sent, needs_review, resolved] }
+        attempts: { type: integer }
+        lastError: { type: string, nullable: true }
+  responses:
+    Unauthenticated:
+      description: Missing or unknown role
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: Role not allowed for this action
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Application or notice not found
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: Action not allowed in the current state (INVALID_STATE)
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Invalid:
+      description: Validation failed (VALIDATION) or body is not valid JSON (400 INVALID_JSON)
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+security:
+  - demoRole: []
+paths:
+  /health:
+    get:
+      summary: Health check (no role needed, no personal data)
+      security: []
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok, degraded] }
+                  env: { type: string }
+                  uptimeSeconds: { type: integer }
+                  scheduler:
+                    type: object
+                    properties:
+                      running: { type: boolean }
+                      lastTickAt: { type: string, format: date-time, nullable: true }
+                  queue:
+                    type: object
+                    properties:
+                      waiting: { type: integer }
+                      manualHandling: { type: integer }
+        '503': { description: Degraded - scheduler running but has not completed a run recently }
+  /applications:
+    get:
+      summary: List applications (reviewers see only under_review and decided)
+      responses:
+        '200':
+          description: List
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Application' } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      summary: Set up an application (student, staff)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentName, scholarship, deadline]
+              properties:
+                studentName: { type: string, minLength: 1, maxLength: 80, example: Ana Sample }
+                scholarship: { type: string, enum: [Academic Excellence Grant, Community Service Scholarship, Financial Assistance Grant] }
+                deadline: { type: string, format: date-time, description: Must be in the future }
+                failMode: { type: string, enum: [none, transient, permanent], description: Demo only; ignored unless DEMO_MODE=true }
+      responses:
+        '201':
+          description: Created
+          content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /applications/{id}/documents:
+    post:
+      summary: Submit or resubmit a required document (student)
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string, example: Enrollment certificate } } } } }
+      responses:
+        '200': { description: Updated application, content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } } }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /applications/{id}/validate:
+    post:
+      summary: Accept or reject a submitted document (staff). A note is required when rejecting.
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, accept]
+              properties:
+                name: { type: string }
+                accept: { type: boolean }
+                note: { type: string, maxLength: 200 }
+      responses:
+        '200': { description: Updated application, content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } } }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /applications/{id}/decide:
+    post:
+      summary: Record the decision (reviewer, only while under_review)
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [result]
+              properties:
+                result: { type: string, enum: [approved, declined] }
+                note: { type: string, maxLength: 200 }
+      responses:
+        '200': { description: Updated application, content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } } }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /manual-queue:
+    get:
+      summary: Notices that need human handling (staff)
+      responses:
+        '200': { description: List, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Notice' } } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /notices/{id}/resolve:
+    post:
+      summary: Close a manual-queue item (staff)
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { note: { type: string } } } } }
+      responses:
+        '200': { description: Resolved notice, content: { application/json: { schema: { $ref: '#/components/schemas/Notice' } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
